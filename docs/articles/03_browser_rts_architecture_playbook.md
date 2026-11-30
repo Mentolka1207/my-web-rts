@@ -24,7 +24,8 @@ let simAccumulator = 0;
 
 function animate(timestamp) {
     requestAnimationFrame(animate);
-    const rawDelta = Math.min(clock.getDelta(), 0.15);
+    rtsTimer.update(timestamp);                            // THREE.Timer (Three.js r186)
+    const rawDelta = Math.min(rtsTimer.getDelta(), 0.15);
 
     simAccumulator += rawDelta;
     let maxTicks = 4; // Защита от спирали смерти (Spiral of Death)

@@ -418,7 +418,7 @@ class SimulationWorkerPool {
                 const vx = data[inOff++];
                 const vz = data[inOff++];
                 inOff += 2; // radius, speed
-                const hp = data[inOff++];
+                inOff++; // hp
                 inOff += 3; // attackCooldown, team, uType
                 const state = data[inOff++];
                 inOff += 4; // tx, tz, attRange, dmg

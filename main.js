@@ -81,20 +81,115 @@ function applyFSMEvents(events) {
 const rtsTimer = (typeof THREE !== 'undefined' && THREE.Timer) ? new THREE.Timer() : null;
 const rtsClock = rtsTimer ? null : (typeof THREE !== 'undefined' && THREE.Clock ? new THREE.Clock() : null);
 
-const clock = {
-    get elapsedTime() {
-        return rtsTimer ? rtsTimer.getElapsed() : (rtsClock ? rtsClock.elapsedTime : (performance.now() / 1000));
-    },
-    getDelta() {
-        return rtsTimer ? rtsTimer.getDelta() : (rtsClock ? rtsClock.getDelta() : 0.016);
-    }
-};
-
 // Детерминированный цикл симуляции (Fixed Timestep 30 Hz = 33.33ms)
 const FIXED_TIMESTEP = 1 / 30;
 let simAccumulator = 0;
 let simElapsedTime = 0;
 let simTickCount = 0;
+
+// Коллизии юнита с окружением: граница арены, кристаллы точек сбора, стены и штабы.
+// Вынесена из stepSimulation, чтобы не создавать замыкание на каждом тике;
+// клетки считаются формулами worldToGrid / gridToWorld без временных объектов
+function resolveUnitEnvironmentCollisions(u) {
+    const pos = u.mesh.position;
+    const r = u.radius;
+
+    // А. Ограничение границами арены
+    const maxBound = (MAP_WORLD_SIZE * 0.5) - (CELL_SIZE * 1.05) - r;
+    pos.x = THREE.MathUtils.clamp(pos.x, -maxBound, maxBound);
+    pos.z = THREE.MathUtils.clamp(pos.z, -maxBound, maxBound);
+
+    // Б. Коллизии с твердыми кристаллами точек сбора ресурсов (Cylinder Core)
+    if (typeof resourceNodes !== 'undefined') {
+        for (let rn = 0; rn < resourceNodes.length; rn++) {
+            const node = resourceNodes[rn];
+            const diffX = pos.x - node.pos.x;
+            const diffZ = pos.z - node.pos.z;
+            const minD = RESOURCE_CORE_RADIUS + r;
+            const dSq = diffX * diffX + diffZ * diffZ;
+            if (dSq < minD * minD) {
+                let d = Math.sqrt(dSq);
+                let nx, nz;
+                if (d > 0.0001) {
+                    nx = diffX / d;
+                    nz = diffZ / d;
+                } else {
+                    nx = 1; nz = 0;
+                    d = 0.0001;
+                }
+                pos.x = node.pos.x + nx * minD;
+                pos.z = node.pos.z + nz * minD;
+            }
+        }
+    }
+
+    // В. Точные прямоугольные коллизии стен (Circle vs Box AABB) и штабов
+    const halfMap = MAP_WORLD_SIZE * 0.5;
+    const halfCell = CELL_SIZE * 0.5;
+    const gridCol = Math.floor((pos.x + halfMap) / CELL_SIZE);
+    const gridRow = Math.floor((pos.z + halfMap) / CELL_SIZE);
+    for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+            const nc = gridCol + dx;
+            const nr = gridRow + dy;
+            if (nc >= 0 && nc < GRID_SIZE && nr >= 0 && nr < GRID_SIZE && grid[nr][nc] === 1) {
+                const isHQCell = (nr === HQ_ROW && nc === HQ_COL) || (nr === ENEMY_HQ_ROW && nc === ENEMY_HQ_COL);
+                let minX, maxX, minZ, maxZ;
+
+                if (isHQCell) {
+                    const hqObj = (nr === HQ_ROW && nc === HQ_COL) ? playerHQ : enemyHQ;
+                    if (hqObj && hqObj.mesh) {
+                        const hqCenter = hqObj.mesh.position;
+                        const hw = 1.8; // База штаба 3.6 x 3.6
+                        minX = hqCenter.x - hw; maxX = hqCenter.x + hw;
+                        minZ = hqCenter.z - hw; maxZ = hqCenter.z + hw;
+                    } else {
+                        const wallX = nc * CELL_SIZE - halfMap + halfCell;
+                        const wallZ = nr * CELL_SIZE - halfMap + halfCell;
+                        const hw = 1.8;
+                        minX = wallX - hw; maxX = wallX + hw;
+                        minZ = wallZ - hw; maxZ = wallZ + hw;
+                    }
+                } else {
+                    const wallX = nc * CELL_SIZE - halfMap + halfCell;
+                    const wallZ = nr * CELL_SIZE - halfMap + halfCell;
+                    // Половина ширины монолита стены: меш рисуется шириной CELL_SIZE * 0.98 (js/terrain.js).
+                    // Раньше здесь стояло 0.98 для клетки 2×2 — при клетке 4×4 юниты входили в стену на метр.
+                    const hw = CELL_SIZE * 0.49;
+                    minX = wallX - hw; maxX = wallX + hw;
+                    minZ = wallZ - hw; maxZ = wallZ + hw;
+                }
+
+                // Ближайшая точка AABB коробки
+                const clX = Math.max(minX, Math.min(pos.x, maxX));
+                const clZ = Math.max(minZ, Math.min(pos.z, maxZ));
+                const offX = pos.x - clX;
+                const offZ = pos.z - clZ;
+                const distSq = offX * offX + offZ * offZ;
+
+                if (distSq > 0.000001) {
+                    if (distSq < r * r) {
+                        const dist = Math.sqrt(distSq);
+                        const push = r - dist;
+                        pos.x += (offX / dist) * push;
+                        pos.z += (offZ / dist) * push;
+                    }
+                } else {
+                    // Центр юнита оказался внутри коробки препятствия — выталкиваем к ближайшей грани
+                    const dL = pos.x - minX;
+                    const dR = maxX - pos.x;
+                    const dT = pos.z - minZ;
+                    const dB = maxZ - pos.z;
+                    const minD = Math.min(dL, dR, dT, dB);
+                    if (minD === dL) pos.x = minX - r;
+                    else if (minD === dR) pos.x = maxX + r;
+                    else if (minD === dT) pos.z = minZ - r;
+                    else pos.z = maxZ + r;
+                }
+            }
+        }
+    }
+}
 
 // Один дискретный шаг симуляции мира
 function stepSimulation(delta, currentTime) {
@@ -207,12 +302,12 @@ function stepSimulation(delta, currentTime) {
             applyFSMEvents(_fsmCtx.events);
         }
 
-    // 7. FSM логика врагов и Босса
-    updateEnemiesAI(currentTime, delta);
+        // 7. FSM логика врагов и Босса
+        updateEnemiesAI(currentTime, delta);
 
-    if (typeof engineProfiler !== 'undefined') {
-        engineProfiler.fsmTime = performance.now() - fsmT0;
-    }
+        if (typeof engineProfiler !== 'undefined') {
+            engineProfiler.fsmTime = performance.now() - fsmT0;
+        }
     }
 
     // 7.5. Таймеры способностей (форсаж, щит) — игровая логика, идёт всегда, в том числе когда
@@ -277,107 +372,6 @@ function stepSimulation(delta, currentTime) {
     checkGameOverConditions();
     if (typeof checkBenchmarkCompletion === 'function' && typeof benchmarkActive !== 'undefined' && benchmarkActive) {
         checkBenchmarkCompletion();
-    }
-
-    // 10. Высокопроизводительное пространственное расталкивание юнитов и коллизии с препятствиями
-    const numAllies = units.length;
-    const numEnemies = enemies.length;
-    const totalUnits = numAllies + numEnemies;
-
-    function resolveUnitEnvironmentCollisions(u) {
-        const pos = u.mesh.position;
-        const r = u.radius;
-
-        // А. Ограничение границами арены
-        const maxBound = (MAP_WORLD_SIZE * 0.5) - (CELL_SIZE * 1.05) - r;
-        pos.x = THREE.MathUtils.clamp(pos.x, -maxBound, maxBound);
-        pos.z = THREE.MathUtils.clamp(pos.z, -maxBound, maxBound);
-
-        // Б. Коллизии с твердыми кристаллами точек сбора ресурсов (Cylinder Core)
-        if (typeof resourceNodes !== 'undefined') {
-            for (let rn = 0; rn < resourceNodes.length; rn++) {
-                const node = resourceNodes[rn];
-                const diffX = pos.x - node.pos.x;
-                const diffZ = pos.z - node.pos.z;
-                const minD = RESOURCE_CORE_RADIUS + r;
-                const dSq = diffX * diffX + diffZ * diffZ;
-                if (dSq < minD * minD) {
-                    let d = Math.sqrt(dSq);
-                    let nx, nz;
-                    if (d > 0.0001) {
-                        nx = diffX / d;
-                        nz = diffZ / d;
-                    } else {
-                        nx = 1; nz = 0;
-                        d = 0.0001;
-                    }
-                    pos.x = node.pos.x + nx * minD;
-                    pos.z = node.pos.z + nz * minD;
-                }
-            }
-        }
-
-        // В. Точные прямоугольные коллизии стен (Circle vs Box AABB) и штабов
-        const gridPos = worldToGrid(pos.x, pos.z);
-        for (let dx = -1; dx <= 1; dx++) {
-            for (let dy = -1; dy <= 1; dy++) {
-                const nc = gridPos.col + dx;
-                const nr = gridPos.row + dy;
-                if (nc >= 0 && nc < GRID_SIZE && nr >= 0 && nr < GRID_SIZE && grid[nr][nc] === 1) {
-                    const isHQCell = (nr === HQ_ROW && nc === HQ_COL) || (nr === ENEMY_HQ_ROW && nc === ENEMY_HQ_COL);
-                    let minX, maxX, minZ, maxZ;
-
-                    if (isHQCell) {
-                        const hqObj = (nr === HQ_ROW && nc === HQ_COL) ? playerHQ : enemyHQ;
-                        if (hqObj && hqObj.mesh) {
-                            const hqCenter = hqObj.mesh.position;
-                            const hw = 1.8; // База штаба 3.6 x 3.6
-                            minX = hqCenter.x - hw; maxX = hqCenter.x + hw;
-                            minZ = hqCenter.z - hw; maxZ = hqCenter.z + hw;
-                        } else {
-                            const wallPos = gridToWorld(nc, nr);
-                            const hw = 1.8;
-                            minX = wallPos.x - hw; maxX = wallPos.x + hw;
-                            minZ = wallPos.z - hw; maxZ = wallPos.z + hw;
-                        }
-                    } else {
-                        const wallPos = gridToWorld(nc, nr);
-                        // Половина ширины монолита стены: меш рисуется шириной CELL_SIZE * 0.98 (js/terrain.js).
-                        // Раньше здесь стояло 0.98 для клетки 2×2 — при клетке 4×4 юниты входили в стену на метр.
-                        const hw = CELL_SIZE * 0.49;
-                        minX = wallPos.x - hw; maxX = wallPos.x + hw;
-                        minZ = wallPos.z - hw; maxZ = wallPos.z + hw;
-                    }
-
-                    // Ближайшая точка AABB коробки
-                    const clX = Math.max(minX, Math.min(pos.x, maxX));
-                    const clZ = Math.max(minZ, Math.min(pos.z, maxZ));
-                    const offX = pos.x - clX;
-                    const offZ = pos.z - clZ;
-                    const distSq = offX * offX + offZ * offZ;
-
-                    if (distSq > 0.000001) {
-                        if (distSq < r * r) {
-                            const dist = Math.sqrt(distSq);
-                            const push = r - dist;
-                            pos.x += (offX / dist) * push;
-                            pos.z += (offZ / dist) * push;
-                        }
-                    } else {
-                        // Центр юнита оказался внутри коробки препятствия — выталкиваем к ближайшей грани
-                        const dL = pos.x - minX;
-                        const dR = maxX - pos.x;
-                        const dT = pos.z - minZ;
-                        const dB = maxZ - pos.z;
-                        const minD = Math.min(dL, dR, dT, dB);
-                        if (minD === dL) pos.x = minX - r;
-                        else if (minD === dR) pos.x = maxX + r;
-                        else if (minD === dT) pos.z = minZ - r;
-                        else pos.z = maxZ + r;
-                    }
-                }
-            }
-        }
     }
 
     // 10. Высокопроизводительное пространственное расталкивание юнитов и коллизии с препятствиями
@@ -511,10 +505,10 @@ function animate(timestamp) {
         // 13. Финальный рендер кадра
         const renderT0 = performance.now();
         renderer.render(scene, camera);
-    if (typeof engineProfiler !== 'undefined') {
-        engineProfiler.renderTime = performance.now() - renderT0;
-        engineProfiler.totalTickTime = performance.now() - tickT0;
-    }
+        if (typeof engineProfiler !== 'undefined') {
+            engineProfiler.renderTime = performance.now() - renderT0;
+            engineProfiler.totalTickTime = performance.now() - tickT0;
+        }
     } catch (err) {
         console.error('Ошибка в игровом цикле animate():', err);
         if (typeof showSystemError === 'function') {

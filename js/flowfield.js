@@ -8,6 +8,8 @@ let globalGridRevision = 1;
 // Инвалидация кэша полей при изменении проходимости (Siege Mode, постройки)
 function invalidateFlowFieldCache() {
     globalGridRevision++;
+    // Проходимость изменилась — устаревает и кэш прямой видимости (js/grid.js)
+    if (typeof invalidateLineOfSightCache === 'function') invalidateLineOfSightCache();
 }
 
 const FLOW_NEIGHBOR_DC = [1, -1, 0, 0];

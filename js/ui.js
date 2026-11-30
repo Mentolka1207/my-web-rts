@@ -63,10 +63,6 @@ function topModalId() {
     return modalStack.length ? modalStack[modalStack.length - 1].id : null;
 }
 
-function isAnyModalOpen() {
-    return modalStack.length > 0;
-}
-
 // Симуляция стоит на паузе и при открытом окне (например, обучение в начале первого матча)
 function isSimulationPaused() {
     return isGamePaused || modalStack.length > 0;
@@ -462,7 +458,6 @@ function triggerGameOver(playerWon) {
     scene.remove(losingHQ.mesh);
 
     const titleEl = document.getElementById('game-over-title');
-    const overlayEl = document.getElementById('game-over-overlay');
     const statsEl = document.getElementById('game-over-stats');
     const abPanel = document.getElementById('ability-panel');
     if (abPanel) abPanel.style.display = 'none';

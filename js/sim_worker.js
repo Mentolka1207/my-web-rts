@@ -7,7 +7,6 @@
 
 function initSimWorkerScope(self) {
     let workerId = 0;
-    let totalWorkers = 1;
     let workerGrid = null;
     let gridSize = 64;
     let worldSize = 256;
@@ -40,7 +39,6 @@ function initSimWorkerScope(self) {
         switch (msg.type) {
             case 'INIT': {
                 workerId = msg.workerId || 0;
-                totalWorkers = msg.totalWorkers || 1;
                 gridSize = msg.gridSize || 64;
                 worldSize = msg.worldSize || 256;
                 cellSize = msg.cellSize || 4;

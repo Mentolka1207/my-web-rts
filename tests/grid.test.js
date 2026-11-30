@@ -147,6 +147,21 @@ describe('hasLineOfSight', () => {
 
         expect(los([4, 4], [5, 4])).toBe(true);
     });
+
+    it('кэш видимости пересчитывается после сброса (смена стен)', () => {
+        setGrid(game, []);
+        expect(los([3, 5], [9, 5])).toBe(true);      // ответ попал в кэш
+
+        game.grid[5][6] = 1;                          // стену поставили без сброса кэша —
+        expect(los([3, 5], [9, 5])).toBe(true);      // это контракт: без сброса ответ прежний
+
+        game.context.invalidateLineOfSightCache();
+        expect(los([3, 5], [9, 5])).toBe(false);
+
+        game.grid[5][6] = 0;
+        game.invalidateFlowFieldCache();              // общий сброс проходимости тоже чистит кэш
+        expect(los([3, 5], [9, 5])).toBe(true);
+    });
 });
 
 describe('findBypassDirection', () => {
