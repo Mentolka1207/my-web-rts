@@ -589,10 +589,6 @@ function setLanguage(lang) {
     updateAllStaticTexts();
 }
 
-function getCurrentLanguage() {
-    return currentLanguage;
-}
-
 function updateAllStaticTexts() {
     // Обновляем все элементы с data-i18n
     document.querySelectorAll('[data-i18n]').forEach(el => {

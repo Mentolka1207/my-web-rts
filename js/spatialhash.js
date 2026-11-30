@@ -25,6 +25,14 @@ class SpatialGrid {
         this.dCols = [1, -1, 0, 1];
         this.dRows = [0,  1, 1, 1];
 
+        // Индексы непустых ячеек текущего тика: clear() и resolveSeparation() обходят только их,
+        // а не все cols×rows ячеек (на карте 1024 это 65 536 ячеек на каждом тике)
+        this.occupied = [];
+
+        // Результат findNearest переиспользуется: запрос идёт для каждого юнита на каждом тике.
+        // Поля нужно прочитать сразу, до следующего вызова findNearest
+        this._nearestResult = { unit: null, dist: 0 };
+
         // Телеметрия и бенчмаркинг алгоритма коллизий
         this.collisionMode = 'spatial'; // 'spatial' (O(N)) или 'naive' (O(N²))
         this.pairsTested = 0;
@@ -44,17 +52,20 @@ class SpatialGrid {
             enemies: [],
             all: []
         }));
+        this.occupied.length = 0;
         this.clear();
     }
 
     // Очистка списков ячеек без выделения новой памяти (zero GC pauses)
     clear() {
-        const len = this.cells.length;
-        for (let i = 0; i < len; i++) {
-            this.cells[i].allies.length = 0;
-            this.cells[i].enemies.length = 0;
-            this.cells[i].all.length = 0;
+        const occ = this.occupied;
+        for (let k = 0; k < occ.length; k++) {
+            const cell = this.cells[occ[k]];
+            cell.allies.length = 0;
+            cell.enemies.length = 0;
+            cell.all.length = 0;
         }
+        occ.length = 0;
         this.lastPairsTested = this.pairsTested;
         this.pairsTested = 0;
     }
@@ -65,7 +76,9 @@ class SpatialGrid {
         const c = Math.floor((p.x + this.halfMap) / this.cellSize);
         const r = Math.floor((p.z + this.halfMap) / this.cellSize);
         if (c >= 0 && c < this.cols && r >= 0 && r < this.rows) {
-            const cell = this.cells[r * this.cols + c];
+            const idx = r * this.cols + c;
+            const cell = this.cells[idx];
+            if (cell.all.length === 0) this.occupied.push(idx);
             cell.all.push(unit);
             if (isEnemy) {
                 cell.enemies.push(unit);
@@ -87,6 +100,11 @@ class SpatialGrid {
         let minDist = maxDist;
         let bestScore = maxDist + 999;
         const isEnemyTarget = (targetTeam === 'enemy');
+        const px = pos.x, py = pos.y, pz = pos.z;
+        // Дальние кандидаты отсекаются по квадрату расстояния (с запасом на округление), корень
+        // считается только для попавших в радиус. Итоговая проверка d > maxDist прежняя,
+        // поэтому выбор цели не меняется
+        const cutoffSq = maxDist * maxDist * (1 + 1e-9);
 
         for (let r = rMin; r <= rMax; r++) {
             const rowOffset = r * this.cols;
@@ -96,7 +114,12 @@ class SpatialGrid {
                 for (let i = 0; i < len; i++) {
                     const u = list[i];
                     if (u.hp <= 0) continue;
-                    const d = pos.distanceTo(u.mesh.position);
+                    // Та же формула, что у THREE.Vector3.distanceTo: sqrt(dx² + dy² + dz²)
+                    const up = u.mesh.position;
+                    const dx = px - up.x, dy = py - up.y, dz = pz - up.z;
+                    const dSq = dx * dx + dy * dy + dz * dz;
+                    if (dSq > cutoffSq) continue;
+                    const d = Math.sqrt(dSq);
                     if (d > maxDist) continue;
 
                     if (!usePriority) {
@@ -122,7 +145,10 @@ class SpatialGrid {
                 }
             }
         }
-        return { unit: nearest, dist: minDist };
+        const result = this._nearestResult;
+        result.unit = nearest;
+        result.dist = minDist;
+        return result;
     }
 
     // Расталкивание юнитов:
@@ -134,10 +160,16 @@ class SpatialGrid {
             return;
         }
 
-        for (let r = 0; r < this.rows; r++) {
-            const rowOffset = r * this.cols;
-            for (let c = 0; c < this.cols; c++) {
-                const cell = this.cells[rowOffset + c];
+        // Сортировка даёт тот же построчный порядок обхода, что и полный цикл по сетке,
+        // поэтому результат расталкивания не меняется (детерминизм сохранён)
+        const occ = this.occupied;
+        occ.sort((a, b) => a - b);
+        for (let k = 0; k < occ.length; k++) {
+            const idx = occ[k];
+            const r = (idx / this.cols) | 0;
+            const c = idx - r * this.cols;
+            {
+                const cell = this.cells[idx];
                 const list = cell.all;
                 const len = list.length;
                 if (len === 0) continue;

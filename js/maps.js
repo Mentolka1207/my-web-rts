@@ -763,6 +763,9 @@ function applyMapToGrid(mapId) {
     grid[HQ_ROW][HQ_COL] = 1;
     grid[ENEMY_HQ_ROW][ENEMY_HQ_COL] = 1;
 
+    // Стены поменялись — сбрасываем кэш прямой видимости (js/grid.js)
+    if (typeof invalidateLineOfSightCache === 'function') invalidateLineOfSightCache();
+
     // 2.4. Пул симуляции (стресс-тест) получает новую сетку и размеры мира. Без этого воркеры жили
     //      со стартовыми 44×44 из config.js и стягивали всех юнитов в квадрат ±20 в центре карты.
     if (typeof simWorkerPool !== 'undefined' && typeof simWorkerPool.resize === 'function') {

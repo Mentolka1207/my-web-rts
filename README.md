@@ -114,6 +114,7 @@ npm ci              # зависимости для тестов
 npm test            # юнит-тесты (Vitest)
 npm run e2e         # e2e-тесты (Playwright: npx playwright install chromium webkit)
 npm run e2e:desktop # только Chromium (так же гоняет CI, плюс проект mobile)
+npm run bench:sim   # детерминированный прогон боя без рендера: время симуляции и хэш состояния
 ```
 
 Бейдж **Tests** вверху показывает результат последнего прогона CI на `main` (`.github/workflows/test.yml`), а не

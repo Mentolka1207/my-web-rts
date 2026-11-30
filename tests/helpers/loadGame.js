@@ -73,6 +73,10 @@ function setGrid(game, rows) {
     rows.forEach((line, r) => {
         [...line].forEach((ch, c) => { grid[r][c] = ch === '#' ? 1 : 0; });
     });
+    // Стены поменялись — кэш прямой видимости (js/grid.js) должен это узнать
+    if (game.context && typeof game.context.invalidateLineOfSightCache === 'function') {
+        game.context.invalidateLineOfSightCache();
+    }
     return { width: rows.length ? rows[0].length : 0, height: rows.length };
 }
 

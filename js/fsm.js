@@ -193,25 +193,35 @@ function clearFSMEvents(events) {
     events.hitFlash.length = 0;
 }
 
+// Отсчёт поля потока в клетке. Возвращает один и тот же объект (вызов идёт для каждого
+// движущегося юнита на каждом тике): поля нужно прочитать до следующего вызова
+const _fsmFlowSample = { fx: 0, fy: 0, dist: 65535 };
+function fsmSetFlowSample(fx, fy, dist) {
+    _fsmFlowSample.fx = fx;
+    _fsmFlowSample.fy = fy;
+    _fsmFlowSample.dist = dist;
+    return _fsmFlowSample;
+}
+
 function fsmReadFlowSample(field, col, row, gridSize) {
-    if (!field) return { fx: 0, fy: 0, dist: 65535 };
+    if (!field) return fsmSetFlowSample(0, 0, 65535);
     if (field.flowX && field.flowY && field.width === gridSize && field.flowX.length === gridSize * gridSize) {
         const idx = row * gridSize + col;
-        return {
-            fx: field.flowX[idx] || 0,
-            fy: field.flowY[idx] || 0,
-            dist: field.integration ? field.integration[idx] : 65535
-        };
+        return fsmSetFlowSample(
+            field.flowX[idx] || 0,
+            field.flowY[idx] || 0,
+            field.integration ? field.integration[idx] : 65535
+        );
     }
     if (field.flowField && field.flowField[row] && field.flowField[row][col]) {
         const vec = field.flowField[row][col];
-        return {
-            fx: vec.x || 0,
-            fy: vec.y || 0,
-            dist: (field.integrationField && field.integrationField[row]) ? field.integrationField[row][col] : 65535
-        };
+        return fsmSetFlowSample(
+            vec.x || 0,
+            vec.y || 0,
+            (field.integrationField && field.integrationField[row]) ? field.integrationField[row][col] : 65535
+        );
     }
-    return { fx: 0, fy: 0, dist: 65535 };
+    return fsmSetFlowSample(0, 0, 65535);
 }
 
 /**
@@ -314,14 +324,16 @@ function stepUnitFSM(unit, delta, ctx) {
                     break;
                 }
 
-                const gridPos = fsmWorldToGrid(pos.x, pos.z, gridSize, cellSize, halfWorld);
-                if (gridPos.col >= 0 && gridPos.col < gridSize && gridPos.row >= 0 && gridPos.row < gridSize) {
+                // Формула fsmWorldToGrid без временного объекта
+                const gridCol = Math.floor((pos.x + halfWorld) / cellSize);
+                const gridRow = Math.floor((pos.z + halfWorld) / cellSize);
+                if (gridCol >= 0 && gridCol < gridSize && gridRow >= 0 && gridRow < gridSize) {
                     // Поле потока своего приказа (снимок) изолирует группу от следующих приказов другим отрядам
                     const ownField = (unit.flowField && unit.flowField.width === gridSize &&
                         unit.flowField.flowX && unit.flowField.flowX.length === gridSize * gridSize)
                         ? unit.flowField
                         : ctx.flowField;
-                    const sample = fsmReadFlowSample(ownField, gridPos.col, gridPos.row, gridSize);
+                    const sample = fsmReadFlowSample(ownField, gridCol, gridRow, gridSize);
                     const flowX = sample.fx;
                     const flowY = sample.fy;
                     const cellsToGoal = sample.dist;

@@ -14,8 +14,6 @@ function getWaveInterval() {
 let waveTimer = WAVE_INTERVAL;
 let waveWarningGiven = false;
 let lastHQAlertTime = 0;
-const waveNumberEl = document.getElementById('wave-number');
-const waveTimerEl = document.getElementById('wave-timer');
 
 // Нанесение урона союзнику с учётом поглощения энергетическим щитом
 function applyDamageToAlly(target, amount) {
@@ -320,9 +318,11 @@ function updateEnemiesAI(currentTime, delta) {
                         let followsField = false;
                         const field = enemy.sabotageField;
                         if (field && field.width === GRID_SIZE && field.flowX.length === GRID_SIZE * GRID_SIZE) {
-                            const cg = worldToGrid(pos.x, pos.z);
-                            if (cg.col >= 0 && cg.col < GRID_SIZE && cg.row >= 0 && cg.row < GRID_SIZE) {
-                                const ci = cg.row * GRID_SIZE + cg.col;
+                            const half = MAP_WORLD_SIZE * 0.5;
+                            const cgCol = Math.floor((pos.x + half) / CELL_SIZE);
+                            const cgRow = Math.floor((pos.z + half) / CELL_SIZE);
+                            if (cgCol >= 0 && cgCol < GRID_SIZE && cgRow >= 0 && cgRow < GRID_SIZE) {
+                                const ci = cgRow * GRID_SIZE + cgCol;
                                 if (field.flowX[ci] !== 0 || field.flowY[ci] !== 0) {
                                     _v1.set(field.flowX[ci], 0, field.flowY[ci]);
                                     followsField = true;
@@ -366,13 +366,16 @@ function updateEnemiesAI(currentTime, delta) {
                     }
                 }
             } else {
-                const gridPos = worldToGrid(pos.x, pos.z);
+                // Та же формула, что в worldToGrid, без объекта на каждого марширующего врага
+                const half = MAP_WORLD_SIZE * 0.5;
+                const gCol = Math.floor((pos.x + half) / CELL_SIZE);
+                const gRow = Math.floor((pos.z + half) / CELL_SIZE);
                 _v1.subVectors(hqPos, pos);
                 _v1.y = 0;
                 _v1.normalize();
 
-                if (gridPos.col >= 0 && gridPos.col < GRID_SIZE && gridPos.row >= 0 && gridPos.row < GRID_SIZE) {
-                    const flowVector = enemyFlowFieldGen.flowField[gridPos.row][gridPos.col];
+                if (gCol >= 0 && gCol < GRID_SIZE && gRow >= 0 && gRow < GRID_SIZE) {
+                    const flowVector = enemyFlowFieldGen.flowField[gRow][gCol];
                     if (flowVector.x !== 0 || flowVector.y !== 0) {
                         _v1.set(flowVector.x, 0, flowVector.y);
                     }
