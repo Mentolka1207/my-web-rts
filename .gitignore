@@ -26,3 +26,6 @@ test-results/
 playwright-report/
 e2e/results.json
 vitest-results.json
+
+# Trailer render output (frames, audio, video)
+trailer/out/
