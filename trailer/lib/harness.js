@@ -11,6 +11,7 @@
 // как в scripts/playtest_waves.js, а не через setGamePaused.
 
 const { spawn } = require('node:child_process');
+const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('@playwright/test');
@@ -18,11 +19,39 @@ const { chromium } = require('@playwright/test');
 const ROOT = path.resolve(__dirname, '..', '..');
 const FPS = 30;
 
-function startServer(port) {
-    const server = spawn(process.execPath, [path.join(ROOT, 'e2e/serve.js')], {
-        env: { ...process.env, E2E_PORT: String(port) }, stdio: 'ignore'
+// Свободен ли порт: иначе страница может загрузиться с чужого сервера, а наш тихо упадёт на EADDRINUSE
+function assertPortFree(port) {
+    return new Promise((resolve, reject) => {
+        const probe = net.createServer();
+        probe.once('error', () => reject(new Error(`порт ${port} уже занят: закройте процесс на нём или задайте другой port`)));
+        probe.listen(port, '127.0.0.1', () => probe.close(resolve));
     });
-    return new Promise(r => setTimeout(() => r(server), 600));
+}
+
+// Статический сервер e2e/serve.js. Готов, когда сам дочерний процесс напечатал, что слушает порт:
+// так страница точно грузится с нашего сервера, а не с чужого на том же порту.
+async function startServer(port, timeoutMs = 10000) {
+    await assertPortFree(port);
+    const server = spawn(process.execPath, [path.join(ROOT, 'e2e/serve.js')], {
+        env: { ...process.env, E2E_PORT: String(port) }, stdio: ['ignore', 'pipe', 'ignore']
+    });
+    return new Promise((resolve, reject) => {
+        let out = '';
+        const fail = (err) => { clearTimeout(timer); server.kill(); reject(err); };
+        const timer = setTimeout(() => fail(new Error(`сервер не ответил за ${timeoutMs} мс`)), timeoutMs);
+        server.once('error', fail);
+        server.once('exit', (code) => fail(new Error(`сервер завершился до запуска (код ${code})`)));
+        server.stdout.on('data', (d) => {
+            out += d;
+            if (out.includes(`127.0.0.1:${port}/`)) {
+                clearTimeout(timer);
+                server.removeAllListeners('exit');
+                server.removeAllListeners('error');
+                server.stdout.resume();
+                resolve(server);
+            }
+        });
+    });
 }
 
 // Скрипт до загрузки страницы: засеянный Math.random, английский язык, обучение пройдено
@@ -56,7 +85,18 @@ class Take {
         this.msCarry = 0;
     }
 
+    // Если подготовка падает на полпути, open() сам закрывает браузер и сервер: вызывающий код
+    // попадает в свой finally с close() только после успешного open().
     async open() {
+        try {
+            return await this.openInner();
+        } catch (e) {
+            await this.close().catch(() => {});
+            throw e;
+        }
+    }
+
+    async openInner() {
         this.server = await startServer(this.port);
         // --force-high-performance-gpu: на ноутбуке с двумя видеокартами ANGLE берёт дискретную, а не встроенную
         const gpuArgs = this.gpu ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--force-high-performance-gpu'] : [];
@@ -194,7 +234,17 @@ class Take {
     }
 
     async close() {
-        try { await this.browser.close(); } finally { this.server.kill(); }
+        try { if (this.browser) await this.browser.close(); } finally {
+            // Дождаться выхода сервера: следующий дубль проверяет, что порт свободен
+            const server = this.server;
+            if (server && server.exitCode === null && server.signalCode === null) {
+                const exited = new Promise(r => server.once('exit', r));
+                server.kill();
+                await exited;
+            }
+            this.browser = null;
+            this.server = null;
+        }
     }
 }
 

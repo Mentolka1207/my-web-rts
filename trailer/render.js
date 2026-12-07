@@ -21,9 +21,15 @@ function arg(name, def) {
 const QUALITY = arg('quality', 'draft');
 const ONLY = arg('only', '') ? new Set(arg('only').split(',')) : null;
 const SAMPLE = Number(arg('sample', '1'));
+if (!Number.isInteger(SAMPLE) || SAMPLE < 1) {
+    console.error(`--sample должен быть целым числом ≥ 1, получено: ${arg('sample')}`);
+    process.exit(1);
+}
 const DPR = QUALITY === 'final' ? 2 : 1;
 const GPU = process.argv.includes('--gpu');   // WebGL на видеокарте (см. lib/harness.js)
-const OUT = path.join(ROOT, 'trailer', 'out', arg('out', QUALITY));
+// Прогон с --sample пишет не все кадры, поэтому по умолчанию идёт в свою папку <качество>_sample:
+// иначе в папке, из которой собирается видео, смешались бы кадры и журнал звука разных прогонов.
+const OUT = path.join(ROOT, 'trailer', 'out', arg('out', SAMPLE > 1 ? `${QUALITY}_sample` : QUALITY));
 const FRAMES = path.join(OUT, 'frames');
 fs.mkdirSync(FRAMES, { recursive: true });
 

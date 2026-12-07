@@ -19,7 +19,8 @@ function arg(name, def) {
     return i > 0 ? process.argv[i + 1] : def;
 }
 const QUALITY = arg('quality', 'draft');
-const OUT = path.join(ROOT, 'trailer', 'out', QUALITY);
+const OUT = path.join(ROOT, 'trailer', 'out', arg('out', QUALITY));   // как --out в render.js
+const SIZE = QUALITY === 'final' ? [1080, 1920] : [540, 960];
 const FRAMES = path.join(OUT, 'frames');
 const MP4 = path.join(OUT, QUALITY === 'final' ? 'tabhold_trailer.mp4' : 'tabhold_trailer_draft.mp4');
 const DURATION = TOTAL_FRAMES / FPS;
@@ -69,15 +70,17 @@ async function main() {
 
     // 3. Видео
     const crf = QUALITY === 'final' ? '18' : '23';
+    // Видео пишется во временный файл и заменяет прежнее только после проверки
+    const STAGED = MP4.replace(/\.mp4$/, '.partial.mp4');
     execFileSync('ffmpeg', ['-v', 'error', '-y',
         '-framerate', String(FPS), '-i', path.join(FRAMES, 'f%04d.png'),
         '-i', wav,
         '-c:v', 'libx264', '-preset', QUALITY === 'final' ? 'slow' : 'medium', '-crf', crf, '-pix_fmt', 'yuv420p', '-r', String(FPS),
         '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
-        '-frames:v', String(TOTAL_FRAMES), '-movflags', '+faststart', MP4], { stdio: 'inherit' });
+        '-frames:v', String(TOTAL_FRAMES), '-movflags', '+faststart', STAGED], { stdio: 'inherit' });
 
     // 4. Проверка ffprobe и истинного пика
-    const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-count_frames', '-of', 'json', MP4]).toString());
+    const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-count_frames', '-of', 'json', STAGED]).toString());
     const v = probe.streams.find(s => s.codec_type === 'video'), a = probe.streams.find(s => s.codec_type === 'audio');
     const report = {
         file: path.relative(ROOT, MP4),
@@ -85,18 +88,28 @@ async function main() {
         audio: `${a.codec_name} ${a.sample_rate} Гц ${a.channels} кан.`,
         duration: +(+probe.format.duration).toFixed(3)
     };
-    const ebur = spawnSync('ffmpeg', ['-v', 'info', '-nostats', '-i', MP4, '-map', '0:a', '-af', 'ebur128=peak=true', '-f', 'null', '-'],
+    const ebur = spawnSync('ffmpeg', ['-v', 'info', '-nostats', '-i', STAGED, '-map', '0:a', '-af', 'ebur128=peak=true', '-f', 'null', '-'],
         { encoding: 'utf8' }).stderr;
     const summary = ebur.slice(ebur.lastIndexOf('Summary:'));
     const tp = summary.match(/True peak:\s+Peak:\s+(-?[\d.]+)/);
     const il = summary.match(/Integrated loudness:\s+I:\s+(-?[\d.]+)/);
     report.truePeakDb = tp ? +tp[1] : null;
     report.integratedLufs = il ? +il[1] : null;
-    const ok = v.width % 9 === 0 && Math.abs(report.duration - 60) <= 0.2 && +v.nb_read_frames === TOTAL_FRAMES &&
+    const ok = v.width === SIZE[0] && v.height === SIZE[1] && Math.abs(report.duration - 60) <= 0.2 && +v.nb_read_frames === TOTAL_FRAMES &&
         v.pix_fmt === 'yuv420p' && a.sample_rate === '48000' && a.channels === 2 && report.truePeakDb !== null && report.truePeakDb <= -1;
     report.ok = ok;
-    fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify(report, null, 2));
-    console.log(report);
+    const reportFile = path.join(OUT, 'report.json');
+    if (ok) {
+        fs.renameSync(STAGED, MP4);
+        fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
+        console.log(report);
+    } else {
+        // Прежнее проверенное видео и его отчёт не трогаются; забракованное остаётся рядом для разбора
+        report.file = path.relative(ROOT, STAGED);
+        fs.writeFileSync(path.join(OUT, 'report.partial.json'), JSON.stringify(report, null, 2));
+        console.error('проверка не пройдена, видео не заменено:', report);
+        process.exitCode = 1;
+    }
     return report;
 }
 
