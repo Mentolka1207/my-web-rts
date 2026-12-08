@@ -29,7 +29,7 @@ function animate(timestamp) {
 
     simAccumulator += rawDelta;
     let maxTicks = 4; // Защита от спирали смерти (Spiral of Death)
-    
+
     while (simAccumulator >= FIXED_TIMESTEP && maxTicks > 0) {
         stepSimulation(FIXED_TIMESTEP);
         simAccumulator -= FIXED_TIMESTEP;
@@ -88,7 +88,7 @@ class SimulationWorld {
 
 ## Шаг 4. GPU Instancing: Сокращение Draw Calls с 12 000 до ~16
 
-Если создать 1 500 юнитов, каждый из которых состоит из 8 геометрий (корпус, крылья, визоры, орудия), Three.js совершит $1500 \times 8 = 12\,000$ вызовов отрисовки (`gl.drawElements`). 
+Если создать 1 500 юнитов, каждый из которых состоит из 8 геометрий (корпус, крылья, визоры, орудия), Three.js совершит $1500 \times 8 = 12\,000$ вызовов отрисовки (`gl.drawElements`).
 
 Решение:
 1. Объединить все части модели юнита в единый `THREE.BufferGeometry` через объединение вершинных буферов.
